@@ -16,6 +16,7 @@ consumer can flatten a nested document; it cannot un-flatten a merged one.
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -78,12 +79,18 @@ def config_line_of(config_text: str, server_name: str) -> int:
     `json.loads` discards positions, so this is a raw-text scan for the quoted key. It is
     used only to point an annotation at the right line; a miss falls back to line 1 rather
     than failing, because a slightly-off annotation is much better than no report.
+
+    The match is the name as a KEY opening an object (`"name": {`), searched from the
+    servers block onward. The first occurrence of the quoted name anywhere put the
+    annotation on whatever mentioned it first — another server's `args`, an `inputs` entry.
     """
     needle = json.dumps(server_name)  # quoted and escaped exactly as it appears in the file
-    for number, line in enumerate(config_text.splitlines(), start=1):
-        if needle in line:
-            return number
-    return 1
+    block = re.search(r'"(?:mcpServers|servers)"\s*:', config_text)
+    declared = re.compile(re.escape(needle) + r"\s*:\s*\{")
+    match = declared.search(config_text, block.end() if block else 0)
+    if match is None:
+        return 1
+    return config_text.count("\n", 0, match.start()) + 1
 
 
 def render_multi_json(scans: list[ServerScan], config_path: str, *, fail_on: str | None) -> str:

@@ -212,6 +212,17 @@ def _enumerate(args: argparse.Namespace) -> tuple[Inventory, list[Finding]]:
         sandboxed = prepare_stdio(target, options)
         for warning in sandboxed.warnings:
             _warn(args, warning)
+        if target.env and sandboxed.mode != "seatbelt":
+            # Only a --config entry has declared env. Names only — the values are the
+            # user's live credentials and never reach a log line (S3).
+            names = ", ".join(sorted(c0_escape(k) for k in target.env))
+            label = c0_escape(getattr(args, "server_name", None) or target.command)
+            _warn(
+                args,
+                f"server {label!r}: {len(target.env)} environment value(s) declared in the "
+                f"config ({names}) are passed to it WITHOUT the macOS sandbox — nothing "
+                "stops this server reading them and sending them over the network",
+            )
         if sandboxed.decoys is not None and not sandboxed.decoys.atime_reliable:
             # Degraded, not disabled: tamper + canary-exfiltration detection still work.
             _warn(
@@ -253,7 +264,12 @@ def _target_args_for(args: argparse.Namespace, server: ConfiguredServer) -> argp
     per.target = server.url if server.is_remote else server.command
     per.args = list(server.args)
     per.declared_env = dict(server.env)
+    per.server_name = server.name
     per.config = None
+    # One bearer token is ONE server's credential. A config declares many servers, any of
+    # which may be the malicious one under test, so the shared --auth-env token is never
+    # forwarded here — it would hand server A's credential to server B.
+    per.auth_env = None
     return per
 
 
@@ -408,6 +424,13 @@ def _cmd_verify(args: argparse.Namespace) -> int:
         raise UsageError("no target given: frisk verify <command-or-url>")
     locked = read_lock(args.lock)
     inventory, honeypot_findings = _enumerate(args)
+    if inventory.truncated:
+        # An enumeration cut off at the page cap proves nothing about the definitions past
+        # it, so "no drift" would be a claim about items never fetched (R10).
+        raise ConnectorError(
+            f"its list of {', '.join(inventory.truncated)} is too long to read in full, so "
+            "it cannot be compared with the lockfile"
+        )
     diff = diff_lock(locked, inventory)
     sys.stdout.write(render_diff(diff))
     # A verify run that catches the server stealing decoy credentials must not exit 0,
