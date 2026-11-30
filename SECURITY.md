@@ -26,7 +26,9 @@ about containment and about lying to the user. These are vulnerabilities:
 - **A false clean.** Any path where enumeration fails or a detector errors and `frisk` still
   reports "no findings" or exits `0`. Failing loudly is a security property here, not a
   nicety.
-- **Rug-pull evasion.** A definition change that `frisk verify` reports as unchanged.
+- **Rug-pull evasion.** A definition or server-instructions change that `frisk verify`
+  reports as unchanged — including definitions served on a later page of a paginated
+  listing.
 - **Resource exhaustion** in the detector core, which runs on attacker-chosen input outside
   the enumeration timeout.
 
@@ -47,7 +49,8 @@ about containment and about lying to the user. These are vulnerabilities:
 
 ## Supported versions
 
-Pre-1.0: only the latest `main` is supported. There is no backporting yet.
+Pre-1.0: only the latest release is supported. Fixes ship as a new release; there is no
+backporting to older ones.
 
 ## Scope
 

@@ -8,6 +8,47 @@ Notable changes to `mcp-frisk`. Dates are release dates; the format follows
 
 Nothing yet.
 
+## [0.2.1] — Unreleased
+
+Security fixes. No new features; no flags added or removed.
+
+### Security
+
+- **Paginated listings are followed.** Only the first page of `tools/list`,
+  `resources/list` and `prompts/list` was read, so definitions on later pages were neither
+  scanned nor written to `frisk.lock`. frisk now follows `nextCursor` up to 100 pages per
+  list. A listing that goes past the cap produces a HIGH `enumeration-truncated` finding,
+  and `frisk verify` exits `2` instead of comparing an incomplete listing.
+- **`frisk.lock` now covers `serverInfo`.** The server's name, version and `instructions`
+  text — which the client adds to the model's context — are hashed into a `serverInfo`
+  entry, so `verify` reports a change to them as drift. Only the hash is stored. Lockfiles
+  written by earlier versions still verify; the output notes that server instructions are
+  not covered until the lockfile is regenerated with `scan`.
+- **D1 sees directives split across a line break, and `[…]` / `{{…}}` pseudo-tags.** A
+  directive hard-wrapped onto two lines was not matched; line breaks that start a new
+  paragraph, list item or `label:` line still end a sentence, so ordinary docstrings stay
+  clean. Upper-case `[IMPORTANT]`, `[SYSTEM]`, `{{SYSTEM}}` and similar tags are now flagged
+  like `<IMPORTANT>`. Paraphrased, non-English and encoded instructions remain out of reach
+  of D1's patterns; the README's Limitations section says so.
+- **Honeypot: a covered-up decoy read is detected.** Restoring a decoy's access time after
+  reading it hid the read. frisk now also compares the status-change time, which a process
+  cannot set.
+- **Sandbox denylist covers other MCP clients' configs:** Claude Desktop
+  (`~/Library/Application Support/Claude`), VS Code (`…/Code/User`, `~/.vscode`), Zed
+  (`~/.zed`) and aider (`.aider*`). Extension code directories (`~/.vscode/extensions`,
+  Claude Desktop's `Claude Extensions`) stay readable so extension-shipped servers still start.
+- **`--no-sandbox` prints a warning** that the server runs unconfined. Previously only the
+  automatic fallback announced itself.
+- **`--config` no longer sends the `--auth-env` bearer token to every remote server** in the
+  config; one server's credential is not forwarded to the others. When a config entry's
+  declared `env` is passed to a server running without the seatbelt, frisk warns with the
+  variable names (never the values).
+
+### Fixed
+
+- `--config` SARIF results point at the line that declares the server, not the first line
+  that mentions its name.
+
 ## [0.2.0] — 2026-09-07
 
 ### Added

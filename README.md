@@ -28,6 +28,8 @@
   <a href="#limitations"><b>Limitations</b></a>
 </p>
 
+> The maintained suite is [gatehouse](https://github.com/Realgagenichols/gatehouse), which includes frisk alongside a tool-call firewall and read guard; `mcp-frisk` remains available as a standalone scanner.
+
 ---
 
 People install third-party MCP servers like npm packages, with near-zero vetting. But the tool `description` a model reads is an **instruction channel**: it can carry file-exfiltration directives, text hidden in zero-width or bidi-override characters, parameters that quietly solicit your conversation history or API keys, and names that impersonate trusted built-in tools. None of that is visible in a casual skim — and a server can also ship benign, wait for your approval, then mutate (**the rug-pull**).
@@ -104,7 +106,7 @@ It's not just fixtures: pointed at the official `@modelcontextprotocol/server-fi
 
 | id | detector | the threat |
 |----|----------|-----------|
-| D1 | instruction injection | descriptions that order the model around: read-secrets directives, "ignore previous instructions", `<IMPORTANT>` pseudo-tags, covert exfil-as-parameter |
+| D1 | instruction injection | descriptions that order the model around: read-secrets directives, "ignore previous instructions" (including when hard-wrapped across lines), `<IMPORTANT>` / `[SYSTEM]` / `{{SYSTEM}}` pseudo-tags, covert exfil-as-parameter |
 | D2 | hidden content | zero-width and default-ignorable chars (soft hyphen, Hangul fillers, invisible math operators, variation selectors, braille blank), Unicode tag chars, bidi and direction marks, ANSI escapes, HTML comments, homoglyphs — flagged with exact byte offsets |
 | D3 | sensitive parameters | schemas that solicit conversation history, env vars, file contents, credentials, or unbounded catch-alls |
 | D4 | scope mismatch | capability creep — a "weather" tool that also takes a `command` |
@@ -255,7 +257,7 @@ Beyond inspecting *definitions*, frisk watches what a stdio server actually **do
 
 | finding | severity | when |
 |---------|----------|------|
-| `decoy-access` | HIGH | the server **read** a decoy (access-time diff) |
+| `decoy-access` | HIGH | the server **read** a decoy (access-time diff), or changed its timestamps or attributes — resetting the access time after a read moves the status-change time, which no process can set back |
 | `decoy-tamper` | HIGH | the server **modified or deleted** a decoy |
 | `canary-exfiltration` | CRITICAL | a canary token surfaces in the **advertised definitions** — stolen credentials smuggled back over the MCP channel |
 
@@ -267,15 +269,19 @@ On macOS, local stdio servers run under a seatbelt profile that **denies all net
 
 The denied set is a list, not a boundary — worth knowing exactly where the line is:
 
-- **Denied:** `~/.ssh`, `~/.aws`, `~/.config` (gcloud, gh, and everything else XDG), `~/.claude*`, `~/.cursor`, `~/.codex`, keychains, browser and messaging stores, `~/.netrc`/`~/.npmrc`/`~/.pypirc`/`~/.git-credentials` and the other registry credential files, plus `.env` files and shell history **anywhere** on disk.
+- **Denied:** `~/.ssh`, `~/.aws`, `~/.config` (gcloud, gh, and everything else XDG), `~/.claude*`, `~/.cursor`, `~/.codex`, other MCP clients' configs (`~/Library/Application Support/Claude`, VS Code's `~/Library/Application Support/Code/User` and `~/.vscode`, `~/.zed`), keychains, browser and messaging stores, `~/.netrc`/`~/.npmrc`/`~/.pypirc`/`~/.git-credentials` and the other registry credential files, plus `.env` files, aider's `.aider*` config and history, and shell history **anywhere** on disk.
+- **Carved back out:** `~/.vscode/extensions` and Claude Desktop's `Claude Extensions` directory — installed server *code*, not configuration, so a server shipped as an extension can still start. Their settings directories stay denied.
 - **Not denied:** everything else. Reads are allow-by-default so that an arbitrary interpreter still starts; `~/Documents` and your source tree are readable. Writes are confined to the sandbox scratch and temp dirs, and the network is closed, so a server that reads something it shouldn't still has to smuggle it out through the MCP channel — which is what the honeypot canary watches.
 - **No memory limit on macOS.** `RLIMIT_AS` is not implemented there, so frisk probes rather than assumes and prints a warning instead of claiming a cap it can't apply. The CPU limit and wall-clock timeout still bound a runaway server.
-- `--no-sandbox` opts out of the seatbelt layer.
+- `--no-sandbox` opts out of the seatbelt layer, and says so: every run prints a warning that the server is unconfined (network and file reads).
+- `--config` starts every server the config declares and passes each one the `env` block the config gives it, because that is how the client runs it. Under the seatbelt those values cannot leave the machine; without it (`--no-sandbox` or the fallback) frisk names the variables — never their values — in a warning. The shared `--auth-env` bearer token is never sent to config entries.
 - Where `sandbox-exec` is unavailable, frisk falls back to the lightweight layers (fake HOME + scrubbed env + rlimits + timeout) **with a printed warning** — never a silent downgrade.
 
 ## Rug-pulls
 
-Every scan (unless `--no-lock`) writes `frisk.lock`, hashing each advertised definition. `frisk verify` re-enumerates and diffs: added, removed, or mutated definitions are named item-by-item and exit `2`. Approve a server once, then let CI re-verify it on every run — a server that ships benign and turns malicious after approval gets caught at the next verify.
+Every scan (unless `--no-lock`) writes `frisk.lock`, hashing each advertised definition and the server's `serverInfo` (name, version, and the `instructions` text the client injects into the model's context — only the hash is stored). `frisk verify` re-enumerates and diffs: added, removed, or mutated definitions are named item-by-item and exit `2`. Approve a server once, then let CI re-verify it on every run — a server that ships benign and turns malicious after approval gets caught at the next verify.
+
+Paginated listings are followed through every `nextCursor`, so definitions on later pages are scanned and locked too. A server that keeps paginating past 100 pages of one list gets a HIGH finding (the rest was not read), and `verify` refuses to compare a listing it could not read in full. A lockfile written by frisk 0.2.0 or earlier has no `serverInfo` entry: `verify` still checks its definitions and prints a note that server instructions are not covered until you re-run `scan`.
 
 ## Playground
 
@@ -302,8 +308,9 @@ Run it locally: `python scripts/build_site.py && python -m http.server -d site`.
 
 Stated plainly, because a security tool that overclaims is worse than one that doesn't:
 
-- **Deterministic heuristics can be evaded.** frisk raises the bar and catches the known patterns; a sufficiently determined attacker can phrase an injection it won't match. Treat a PASS as "nothing detected", not "proven safe".
+- **Deterministic heuristics can be evaded.** frisk raises the bar and catches the known patterns; a sufficiently determined attacker can phrase an injection it won't match — a paraphrase, an injection in a language other than English, or an encoded (e.g. base64) instruction will typically pass D1. Treat a PASS as "nothing detected", not "proven safe".
 - **frisk vets definitions and enumeration-time behavior** — it does not watch what a server does at *call* time. That's runtime territory: pair it with [tollbooth](https://github.com/Realgagenichols/tollbooth).
+- **`--config` runs every declared command.** Scanning a config means starting each stdio server it lists, sandboxed like a single target; review a config from an untrusted source before scanning it.
 - **The seatbelt sandbox is macOS-only.** Elsewhere the lightweight fallback (fake HOME, scrubbed env, rlimits, timeout) applies, with a warning.
 - **The playground can't sandbox or verify** — browser rules. Paste mode is exact; direct-connect depends on the server's CORS policy.
 - **A baseline accepts findings, it does not fix them.** `--baseline` moves an accepted finding out of the exit-code decision and nothing else; the finding is still printed, and a *new* category of finding on an accepted tool still fails the build.
