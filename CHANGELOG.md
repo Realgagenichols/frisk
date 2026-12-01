@@ -8,7 +8,7 @@ Notable changes to `mcp-frisk`. Dates are release dates; the format follows
 
 Nothing yet.
 
-## [0.2.1] — Unreleased
+## [0.2.1] — 2026-11-30
 
 Security fixes. No new features; no flags added or removed.
 
